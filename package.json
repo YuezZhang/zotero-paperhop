@@ -1,0 +1,11 @@
+{
+  "name": "zotero-paperhop",
+  "version": "0.4.6",
+  "private": true,
+  "description": "Pin figures and tables, bookmark passages and retrace PDF jumps in Zotero 10.",
+  "scripts": {
+    "test": "node --test \"tests/*.test.cjs\"",
+    "build": "python scripts/build_xpi.py"
+  },
+  "license": "MIT"
+}
