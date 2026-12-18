@@ -1,6 +1,6 @@
 {
   "name": "zotero-paperhop",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "private": true,
   "description": "Pin figures and tables, bookmark passages and retrace PDF jumps in Zotero 10.",
   "scripts": {

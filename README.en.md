@@ -8,7 +8,7 @@ Keep a figure next to the paragraph you are reading. Follow a citation or a sect
 
 Download the `.xpi` file from **Releases** or build it from source. In Zotero, open **Tools → Plugins**, choose **Install Plugin From File** from the gear menu, and select the file. Reopen your PDF and use the pointer tool.
 
-PaperHop 0.4.6 retains the plugin ID and bookmark storage keys of the local Zotero 10 port of Figure Peek. Install it over the previous version to keep your bookmarks. The upstream plugin has a different ID. Enabling both may cause click conflicts.
+PaperHop 0.4.7 retains the plugin ID and bookmark storage keys of the local Zotero 10 port of Figure Peek. Install it over the previous version to keep your bookmarks. The upstream plugin has a different ID. Enabling both may cause click conflicts.
 
 ## Reading a paper
 

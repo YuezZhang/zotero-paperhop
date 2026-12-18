@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "PaperHop · 论文跳读",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "在 Zotero 中固定查看图表、标记论文重点，跳转章节或参考文献后逐次返回原文。",
   "author": "PaperHop contributors",
   "applications": {

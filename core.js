@@ -498,53 +498,52 @@
     return segments;
   }
 
-  // Build once per page. A wrapped label has separate glyphs at the end
-  // and start of the two lines; its bounding box also covers unrelated text.
-  function figureAndTableRects(pageData) {
-    const chars = pageData?.chars || [];
-    const rects = [];
+  // PDF.js replaces the character array when it replaces page data. Keep
+  // only matching lines. A WeakMap does not keep discarded PDF pages alive.
+  const referenceCache = new WeakMap();
+  function referenceIndex(pageData) {
+    const chars = pageData?.chars;
+    if (!Array.isArray(chars) || !chars.length) return { hits: [], rects: [] };
+    const cached = referenceCache.get(chars);
+    if (cached && cached.length === chars.length) return cached;
+    const hits = [], rects = [];
     for (const { line, references } of referenceSegments(pageData)) {
-      for (const match of references) {
-        if (match.kind !== "figure" && match.kind !== "table") continue;
-        if (line.references) {
-          for (const i of charIndicesForMatch(line, match)) {
-            rects.push(normalizeRect(chars[i]?.rect || chars[i]?.inlineRect));
-          }
+      for (const reference of references) {
+        const charIndices = charIndicesForMatch(line, reference);
+        const glyphs = charIndices.map(i => normalizeRect(chars[i]?.rect || chars[i]?.inlineRect)).filter(Boolean);
+        const rect = unionRects(glyphs);
+        if (!rect) continue;
+        hits.push({ reference, line, rect, charIndices, glyphs });
+        if (reference.kind === "figure" || reference.kind === "table") {
+          if (line.references) rects.push(...glyphs);
+          else rects.push(rect);
         }
-        else rects.push(rectForMatch(line, match, chars));
       }
     }
-    return rects.filter(Boolean);
+    const result = { length: chars.length, hits, rects };
+    referenceCache.set(chars, result);
+    return result;
+  }
+
+  function figureAndTableRects(pageData) {
+    return referenceIndex(pageData).rects;
   }
 
   function findReferenceAtPoint(pageData, point, options = {}) {
-    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-      return null;
-    }
-    const chars = Array.isArray(pageData?.chars) ? pageData.chars : [];
-    const nearest = nearestCharIndex(chars, point);
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
     const candidates = [];
-    for (const { line, references } of referenceSegments(pageData)) {
-      for (const match of references) {
-        const indices = charIndicesForMatch(line, match);
-        const rect = rectForMatch(line, match, chars);
-        if (!rect) {
-          continue;
-        }
-        const distance = rectDistance(point, rect);
-        const tolerance = options.tolerance ?? Math.max(1, Math.min(2, rectHeight(rect) * 0.15));
-        const clickedMatchChar = nearest.distance <= tolerance && indices.includes(nearest.index);
-        // A wrapped reference's union rectangle can cover two entire lines.
-        // Only hit its actual glyphs, never distant whitespace on a canvas.
-        if (clickedMatchChar || (distance <= tolerance && !line.references)) {
-          candidates.push({
-            reference: match,
-            line,
-            rect,
-            charIndices: indices,
-            distance: clickedMatchChar ? -1 : distance,
-          });
-        }
+    let nearest;
+    for (const { reference, line, rect, charIndices, glyphs } of referenceIndex(pageData).hits) {
+      const distance = rectDistance(point, rect);
+      const tolerance = options.tolerance ?? Math.max(1, Math.min(2, rectHeight(rect) * 0.15));
+      if (distance > tolerance) continue;
+      // A wrapped label spans unrelated text. Only resolve the nearest
+      // character for a possible hit, never on an ordinary body-text miss.
+      if (line.references && !glyphs.some(r => rectDistance(point, r) <= tolerance)) continue;
+      nearest ??= nearestCharIndex(pageData.chars, point);
+      const direct = nearest.distance <= tolerance && charIndices.includes(nearest.index);
+      if (direct || !line.references) {
+        candidates.push({ reference, line, rect, charIndices, distance: direct ? -1 : distance });
       }
     }
     candidates.sort((a, b) => a.distance - b.distance || rectWidth(a.rect) - rectWidth(b.rect));
@@ -1072,6 +1071,13 @@
     buildTextLines,
     figureAndTableRects,
     findReferenceAtPoint,
+    // Reader-side entry points. Only exchange coordinates and plain JSON
+    // across the window boundary, never a privileged callback.
+    hoverJSON: data => JSON.stringify(figureAndTableRects(data)),
+    hitJSON(data, x, y) {
+      const hit = findReferenceAtPoint(data, { x, y });
+      return JSON.stringify(hit && { reference: hit.reference, rect: hit.rect });
+    },
     findCaptionCandidates,
     findTableCandidates,
     findEquationCandidates,

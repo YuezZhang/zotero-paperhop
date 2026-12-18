@@ -13,7 +13,7 @@
   const SEARCH_BATCH_SIZE = 4;
   const MAX_RENDER_PIXELS = 10_000_000;
   const PAGE_CACHE_LIMIT = 32;
-  const RENDER_CACHE_LIMIT = 10;
+  const RENDER_CACHE_LIMIT = 4;
   const SINGLE_CLICK_DELAY = 360;
   const PANEL_MARGIN = 14;
   const PANEL_MIN_WIDTH = 360;
@@ -52,11 +52,10 @@
       this.Zotero.Reader.registerEventListener("renderToolbar", this._toolbarHandler, this.pluginID);
 
       const readers = this.Zotero.Reader._readers ? Array.from(this.Zotero.Reader._readers) : [];
-      const results = await Promise.allSettled(readers.map(reader => this.ensureReader(reader, this._readerDocument(reader))));
-      for (const result of results) {
-        if (result.status === "rejected") {
-          this._reportError(result.reason);
-        }
+      // Restoring a PDF can take seconds. Attachment is independent of
+      // bootstrap and ensureReader already deduplicates toolbar events.
+      for (const reader of readers) {
+        this.ensureReader(reader, this._readerDocument(reader)).catch(error => this._reportError(error));
       }
       this._debug(`已启动，检测到 ${readers.length} 个已打开阅读器`);
     }
@@ -248,7 +247,32 @@
       this._debug("已连接 PDF 阅读视图");
     }
 
+    _readerReferences(viewState, data, point) {
+      // Parse glyphs in the window that owns them. Accessing thousands
+      // of wrapped objects from the bootstrap script can stall the UI.
+      if (viewState.readerState?.doc?.defaultView && !viewState.localOnly) {
+        try {
+          if (!viewState.readerCore) {
+            const win = viewState.readerState.doc.defaultView;
+            const realm = win.wrappedJSObject || win;
+            if (!realm.PaperHopCore?.hitJSON) {
+              this.Services.scriptloader.loadSubScript(this.rootURI + "core.js", win, "UTF-8");
+            }
+            viewState.readerCore = realm.PaperHopCore;
+          }
+          return JSON.parse(point ? viewState.readerCore.hitJSON(data, point.x, point.y)
+            : viewState.readerCore.hoverJSON(data));
+        }
+        catch (error) {
+          viewState.localOnly = true;
+          this._debug("使用兼容模式识别图表 " + error.message);
+        }
+      }
+      return point ? this.core.findReferenceAtPoint(data, point) : this.core.figureAndTableRects(data);
+    }
+
     _onPointerDown(viewState, event) {
+      viewState.checkedMiss = null;
       viewState.pointerCandidate = null;
       if (!this._isSimplePointerEvent(viewState, event)) {
         return;
@@ -273,12 +297,13 @@
       }
       // On freshly scrolled pages the canvas and link positions can be
       // ready a frame before PDF.js has attached its text layer.
-      const nativeDestination = this._findNativeDestination(viewState, pageData, location);
-      if (!textLayer && !annotationLink && !nativeDestination) return;
-      const hit = this.core.findReferenceAtPoint(pageData, location.point);
+      const hit = this._readerReferences(viewState, pageData, location.point);
       if (!hit) {
+        viewState.checkedMiss = { location, chars: pageData.chars, length: pageData.chars.length };
         return;
       }
+      const nativeDestination = this._findNativeDestination(viewState, pageData, location);
+      if (!textLayer && !annotationLink && !nativeDestination) return;
       const now = Date.now();
       const previous = viewState.lastPointerDown;
       const repeated = previous
@@ -351,7 +376,7 @@
         if (!data?.chars?.length) return;
         const cached = viewState.hoverHit;
         if (cached?.chars !== data.chars || cached.length !== data.chars.length) {
-          viewState.hoverHit = { chars: data.chars, length: data.chars.length, rects: this.core.figureAndTableRects(data) };
+          viewState.hoverHit = { chars: data.chars, length: data.chars.length, rects: this._readerReferences(viewState, data) };
         }
         if (!viewState.hoverHit.rects.some(rect => this.core.rectDistance(location.point, rect) <= 1.5)) return;
         this._setReferenceCursor(viewState, target);
@@ -428,6 +453,8 @@
     }
 
     _onClick(viewState, event) {
+      const miss = viewState.checkedMiss;
+      viewState.checkedMiss = null;
       const target = this._eventElement(event);
       const annotationLink = target?.closest?.(".annotationLayer a");
       if (annotationLink
@@ -460,6 +487,12 @@
       if (!location) {
         return;
       }
+      // Keep the delayed fallback for keyboard clicks and pages whose
+      // text was still loading when the pointer went down.
+      if (miss && miss.location.pageIndex === location.pageIndex
+        && miss.chars === viewState.view._pdfPages?.[location.pageIndex]?.chars
+        && miss.length === miss.chars.length
+        && miss.location.point.x === location.point.x && miss.location.point.y === location.point.y) return;
       const anchor = this._outerAnchor(viewState, event.clientX, event.clientY);
       this._scheduleOpen(viewState, () => this._openFromUncachedClick(viewState, location, anchor));
     }
@@ -1607,6 +1640,8 @@
         viewState.window.document.removeEventListener("pointermove", viewState.onHover);
         this._setReferenceCursor(viewState, null);
         viewState.hoverHit = null;
+        viewState.readerCore = null;
+        viewState.checkedMiss = null;
         for (const type of ["pointerout", "pointerdown", "pointercancel", "scroll", "blur"]) {
           viewState.window.removeEventListener(type, viewState.resetCursor, true);
         }
@@ -1683,6 +1718,13 @@
         }
         readerState.probeTimer = null;
         if (this._isCancelled(readerState)) {
+          return;
+        }
+        const internal = readerState.reader._internalReader;
+        const views = [internal?._primaryView, internal?._secondaryView].filter(Boolean);
+        if (views.length && views.every(v => v._iframeWindow && readerState.views.has(v._iframeWindow))
+          && this._readerDocument(readerState.reader) === readerState.doc) {
+          this._scheduleReaderProbe(readerState);
           return;
         }
         this.ensureReader(readerState.reader, this._readerDocument(readerState.reader) || readerState.doc)
