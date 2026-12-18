@@ -786,6 +786,39 @@ test("the canvas click fallback still requires a reference at the clicked point"
   }
 });
 
+test("restoring a slow reader does not hold up plugin startup", async () => {
+  const {plugin}=makePlugin([]);
+  let complete,attached=0,ready=false;
+  plugin.Zotero.Reader={_readers:[{type:"pdf"}],registerEventListener(){}};
+  plugin.ensureReader=()=>new Promise(resolve=>{attached++;complete=resolve;});
+  const started=plugin.start().then(()=>{ready=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(attached,1);
+  assert.equal(ready,true);
+  complete();
+  await started;
+});
+
+test("ordinary clicks skip the delayed search, newly loaded pages still get a fallback", () => {
+  const data=page([{text:"plain text",y:430}],0);
+  const {plugin,viewState}=makePlugin([data]);
+  viewState.view._pdfPages[0]=data;
+  viewState.window={document:{elementsFromPoint(){return []}}};
+  const target={closest(selector){return selector===".textLayer"?{}:null}};
+  const event={button:0,target,pointerId:3,detail:1};
+  plugin._pointerLocation=()=>({pageIndex:0,point:{x:42,y:435}});
+  plugin._outerAnchor=()=>({});
+  let scheduled=0;
+  plugin._scheduleOpen=()=>{scheduled++;};
+  plugin._onPointerDown(viewState,event);
+  plugin._onClick(viewState,event);
+  assert.equal(scheduled,0);
+  plugin._onPointerDown(viewState,event);
+  data.chars=page([{text:"Table 4",y:430}],0).chars;
+  plugin._onClick(viewState,event);
+  assert.equal(scheduled,1);
+});
+
 test("text-only figure hover restores the original inline cursor on the same span", () => {
   const data=page([{text:"See Figure 4 and more",y:440}],0);
   const {plugin,viewState}=makePlugin([data]);

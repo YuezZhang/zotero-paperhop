@@ -28,6 +28,23 @@ function pageWithLines(lines, viewBox = [0, 0, 600, 800]) {
   };
 }
 
+test("hover and click share an index and invalidate it when text arrives", () => {
+  const data=pageWithLines([{text:"Fig.4",y:400}]);
+  let reads=0;
+  const c=data.chars[0].c;
+  Object.defineProperty(data.chars[0],"c",{get(){reads++;return c;}});
+  assert.equal(JSON.parse(core.hoverJSON(data)).length,1);
+  const count=reads;
+  assert.ok(count>0);
+  assert.equal(JSON.parse(core.hitJSON(data,42,405)).reference.key,"4");
+  assert.equal(JSON.parse(core.hitJSON(data,202,405)),null);
+  assert.equal(reads,count);
+  data.chars.push(...lineChars("Table 2",{y:350}));
+  assert.equal(JSON.parse(core.hitJSON(data,42,355)).reference.kind,"table");
+  data.chars=lineChars("Nothing",{y:350});
+  assert.equal(JSON.parse(core.hitJSON(data,42,355)),null);
+});
+
 test("recognizes Chinese, English, full-width, compact and subfigure references", () => {
   const samples = new Map([
     ["见图3.4", "3.4"],
